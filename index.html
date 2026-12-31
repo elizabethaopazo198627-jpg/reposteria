@@ -44,6 +44,7 @@ small{display:block;color:var(--s)}
   <button data-tab="agenda">AGENDA</button>
 </nav></header>
 <main>
+  <small id="sync" role="status">Solo en este dispositivo</small>
   <label id="dia">Día de producción y entrega<input type="date" id="fecha"></label>
   <section id="productos"></section>
   <section id="produccion"></section>
@@ -81,7 +82,60 @@ function escribirLocal(k, v) {
 }
 // dias: {fecha: {producto: cantidad hecha}}   agenda: [{id, fecha, cliente, hora, items}]
 const datos = leerLocal("reposteria.v2", { dias: {}, agenda: [] });
-const guardar = () => escribirLocal("reposteria.v2", datos);
+let version = leerLocal("reposteria.version", 0), pendiente = leerLocal("reposteria.pendiente", false);
+let cambios = 0, ocupado = false, espera;
+function persistir() {
+  escribirLocal("reposteria.v2", datos);
+  escribirLocal("reposteria.version", version);
+  escribirLocal("reposteria.pendiente", pendiente);
+}
+function guardar() {
+  cambios++; pendiente = true; persistir();
+  clearTimeout(espera); espera = setTimeout(sincronizar, 800);
+}
+// POST sin cabeceras propias (evita la consulta previa CORS) y con límite de tiempo.
+async function llamar(cuerpo, ms) {
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), ms);
+  try {
+    const r = await fetch($("url").value.trim(), { method: "POST", signal: corte.signal,
+      body: JSON.stringify({ clave: $("clave").value.trim(), ...cuerpo }) });
+    const res = await r.json();
+    if (res.error) throw new Error(res.error);
+    return res;
+  } catch (err) {
+    if (err.name === "AbortError") throw new Error("Google tardó demasiado en responder.");
+    throw err;
+  } finally { clearTimeout(reloj); }
+}
+async function sincronizar() {
+  if (!$("url").value || ocupado) return;
+  ocupado = true;
+  const n = cambios, envia = pendiente;
+  try {
+    const res = await llamar(envia ? { accion: "guardar", version, datos } : { accion: "cargar" }, 30000);
+    if (!res.datos && !res.ok && res.version !== 0) throw new Error("Actualiza Codigo.gs en Apps Script.");
+    if (res.conflicto) {
+      Object.assign(datos, res.datos); version = res.version; pendiente = false;
+      persistir(); pintar();
+      alert("Otro dispositivo guardó cambios antes. Se cargó lo último: revisa y repite tu cambio.");
+    } else if (envia) {
+      version = res.version;
+      if (cambios === n) pendiente = false;
+      persistir();
+    } else if (cambios === n) {
+      if (res.version === 0 && (datos.agenda.length || Object.keys(datos.dias).length)) pendiente = true;
+      else if (res.version !== version) { Object.assign(datos, res.datos); version = res.version; pintar(); }
+      persistir();
+    }
+    $("sync").textContent = "Sincronizado " + new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+    ocupado = false;
+    if (pendiente) setTimeout(sincronizar, 300);
+  } catch (err) {
+    ocupado = false;
+    $("sync").textContent = "Sin sincronizar (guardado aquí): " + err.message;
+  }
+}
 const abiertas = new Set();
 let adjunto = null;
 
@@ -181,7 +235,7 @@ async function preparar(file) {
 });
 ["url", "clave"].forEach(id => {
   $(id).value = leerLocal("reposteria." + id, "");
-  $(id).onchange = () => escribirLocal("reposteria." + id, $(id).value.trim());
+  $(id).onchange = () => { escribirLocal("reposteria." + id, $(id).value.trim()); sincronizar(); };
 });
 $("leer").onclick = async () => {
   const f = $("fecha").value, productos = Object.keys(datos.dias[f] || {});
@@ -192,11 +246,7 @@ $("leer").onclick = async () => {
   if (!$("url").value) return decir("Falta configurar la Conexión con Google.");
   $("leer").disabled = true; decir("Leyendo…");
   try {
-    // Sin cabeceras propias: así Apps Script no recibe una consulta previa CORS.
-    const r = await fetch($("url").value.trim(), { method: "POST",
-      body: JSON.stringify({ clave: $("clave").value.trim(), productos, texto: $("texto").value, archivo: adjunto }) });
-    const res = await r.json();
-    if (res.error) throw new Error(res.error);
+    const res = await llamar({ productos, texto: $("texto").value, archivo: adjunto }, 60000);
     proponer(res, f, productos);
     decir(res.nota || "Revisa los datos antes de agendar.");
   } catch (err) { decir("No se pudo leer: " + err.message); }
@@ -243,6 +293,12 @@ $("manual").onclick = () => {
 $("fecha").onchange = () => { $("cajaManual").replaceChildren(); $("propuesta").replaceChildren(); $("estado").textContent = ""; pintar(); };
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => abrir(b.dataset.tab));
 abrir("productos");
+// Trae cambios de otros dispositivos, sin interrumpir mientras se escribe.
+const refrescar = () => { if (!document.hidden && document.activeElement.tagName !== "INPUT") sincronizar(); };
+document.addEventListener("visibilitychange", refrescar);
+window.addEventListener("online", sincronizar);
+setInterval(refrescar, 20000);
+sincronizar();
 </script>
 </body>
 </html>
