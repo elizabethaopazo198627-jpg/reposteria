@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Repostería</title>
+<style>
+:root{--f:#fbf5f7;--c:#fff;--t:#33202a;--s:#7d6470;--m:#7a2e4d;--sm:#fff;--a:#c27c2c;--l:#ead9df;--e:#fdf0dc;--mal:#b3261e;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--f:#1d1418;--c:#291c22;--t:#f6e9ee;--s:#bfa3af;--m:#e6a0bc;--sm:#2b0f1b;--a:#e3a355;--l:#46313b;--e:#3b2b1c;--mal:#ffb4ab;color-scheme:dark}}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{font:1rem/1.35 system-ui,-apple-system,Roboto,sans-serif;background:var(--f);color:var(--t)}
+header{position:sticky;top:0;background:var(--m);color:var(--sm);padding-top:env(safe-area-inset-top)}
+nav{display:flex;max-width:720px;margin:auto}
+nav button{flex:1;min-width:0;min-height:52px;background:none;border:0;border-bottom:4px solid transparent;color:inherit;font-weight:700;font-size:.74rem;opacity:.7}
+nav button[aria-selected=true]{opacity:1;border-bottom-color:var(--a)}
+main{max-width:720px;margin:auto;padding:14px 14px calc(24px + env(safe-area-inset-bottom));display:grid;gap:10px}
+section{display:grid;gap:10px;align-content:start}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{width:100%;min-height:48px;padding:8px 10px;background:var(--c);border:2px solid var(--l);border-radius:8px}
+.btn{display:grid;place-items:center;min-height:48px;padding:8px 14px;border:1px solid var(--m);border-radius:10px;background:var(--c);color:var(--m);font-weight:700;cursor:pointer}
+.btn.lleno{background:var(--m);color:var(--sm)}
+.fila{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 12px;background:var(--c);border:1px solid var(--l);border-radius:12px;font-weight:600}
+.fila[aria-pressed=true]{background:var(--e);border-color:var(--a)}
+.caja{flex:none;width:32px;height:32px;border:2px solid var(--s);border-radius:8px;display:grid;place-items:center}
+[aria-pressed=true] .caja{background:var(--a);border-color:var(--a);color:#fff}
+.nombre{flex:1;min-width:0;overflow-wrap:anywhere}
+.fila .nombre{text-align:center}
+details{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:0 12px}
+summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;font-weight:700;cursor:pointer;list-style:none}
+summary::after{content:"+";font-size:1.7rem;color:var(--a)}
+details[open]>summary::after{content:"−"}
+.linea{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--l)}
+.linea input{width:84px;flex:none;text-align:center;font-weight:700}
+small{display:block;color:var(--s)}
+.mal{color:var(--mal);font-weight:700}
+</style>
+</head>
+<body>
+<header><nav role="tablist">
+  <button data-tab="productos">PRODUCTOS</button>
+  <button data-tab="produccion">PRODUCCIÓN</button>
+  <button data-tab="agente">AGENTE</button>
+  <button data-tab="agenda">AGENDA</button>
+</nav></header>
+<main>
+  <label id="dia">Día de producción y entrega<input type="date" id="fecha"></label>
+  <section id="productos"></section>
+  <section id="produccion"></section>
+  <section id="agente">
+    <label class="btn lleno">Tomar foto<input type="file" id="camara" accept="image/*" capture="environment" hidden></label>
+    <label class="btn">Cargar captura o archivo<input type="file" id="archivo" accept="image/*,application/pdf,text/plain" hidden></label>
+    <textarea id="texto" rows="3" placeholder="O pega aquí el mensaje del cliente"></textarea>
+    <p id="adjunto"></p>
+    <button class="btn lleno" id="leer">Leer pedido</button>
+    <p id="estado" role="status"></p>
+    <div id="propuesta" style="display:grid;gap:10px"></div>
+    <details><summary>Conexión con Google</summary>
+      <label>URL de la aplicación web<input id="url" type="url"></label>
+      <label>Clave de acceso<input id="clave" type="password"></label>
+      <p><small>Se guardan solo en este dispositivo.</small></p>
+    </details>
+  </section>
+  <div id="nuevo" style="display:grid;gap:10px" hidden>
+    <button class="btn lleno" id="manual">Anotar pedido a mano</button>
+    <div id="cajaManual" style="display:grid;gap:10px"></div>
+  </div>
+  <section id="agenda"></section>
+</main>
+<script>
+// Agrega aquí tus productos.
+const PRODUCTOS = ["B.R MANJAR DURAZNO", "B.R CHOCOLATE", "B.R RED VELVET"];
+
+const $ = id => document.getElementById(id);
+function leerLocal(k, def) {
+  try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; }
+}
+function escribirLocal(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); }
+  catch (e) { alert("No se pudo guardar en este dispositivo."); }
+}
+// dias: {fecha: {producto: cantidad hecha}}   agenda: [{id, fecha, cliente, hora, items}]
+const datos = leerLocal("reposteria.v2", { dias: {}, agenda: [] });
+const guardar = () => escribirLocal("reposteria.v2", datos);
+const abiertas = new Set();
+let adjunto = null;
+
+function el(tag, props, ...hijos) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...hijos);
+  return n;
+}
+const hoy = new Date();
+$("fecha").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(x => String(x).padStart(2, "0")).join("-");
+const bonita = f => new Date(f + "T12:00").toLocaleDateString("es-CL", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+const pedidos = f => datos.agenda.filter(p => p.fecha === f);
+const vendidos = (f, prod) => pedidos(f).flatMap(p => p.items).filter(i => i.producto === prod).reduce((s, i) => s + i.cantidad, 0);
+const disponible = (f, prod) => Number(datos.dias[f]?.[prod] || 0) - vendidos(f, prod);
+
+function tarjeta(id, titulo, hijos) {
+  const d = el("details", { open: abiertas.has(id) }, el("summary", { textContent: titulo }), ...hijos);
+  d.ontoggle = () => d.open ? abiertas.add(id) : abiertas.delete(id);
+  return d;
+}
+function alternar(prod) {
+  const f = $("fecha").value;
+  if (!f) return alert("Elige una fecha.");
+  const dia = datos.dias[f] || {};
+  if (prod in dia) {
+    if (vendidos(f, prod)) return alert("Tiene pedidos agendados. Elimínalos primero en AGENDA.");
+    delete dia[prod];
+  } else { dia[prod] = ""; abiertas.add("d" + f); }
+  if (Object.keys(dia).length) datos.dias[f] = dia; else delete datos.dias[f];
+  guardar(); pintar();
+}
+function lineaProduccion(f, prod) {
+  const queda = el("small");
+  const ver = () => {
+    const d = disponible(f, prod);
+    queda.textContent = `Agendados: ${vendidos(f, prod)}. ${d < 0 ? "Faltan: " + -d : "Quedan: " + d}`;
+    queda.className = d < 0 ? "mal" : "";
+  };
+  const cant = el("input", { inputMode: "numeric", maxLength: 4, value: datos.dias[f][prod], ariaLabel: "Cantidad de " + prod });
+  cant.oninput = () => { cant.value = cant.value.replace(/\D/g, ""); datos.dias[f][prod] = cant.value; guardar(); ver(); };
+  ver();
+  return el("div", { className: "linea" }, el("span", { className: "nombre" }, prod, queda), cant);
+}
+function pintar() {
+  const f = $("fecha").value;
+  $("productos").replaceChildren(...PRODUCTOS.map(prod => {
+    const si = !!datos.dias[f] && prod in datos.dias[f];
+    const b = el("button", { className: "fila", onclick: () => alternar(prod) },
+      el("span", { className: "caja", textContent: si ? "✓" : "" }), el("span", { className: "nombre", textContent: prod }));
+    b.setAttribute("aria-pressed", si);
+    return b;
+  }));
+  const fechas = Object.keys(datos.dias).sort().reverse();
+  $("produccion").replaceChildren(...fechas.map(d =>
+    tarjeta("d" + d, bonita(d), Object.keys(datos.dias[d]).map(p => lineaProduccion(d, p)))));
+  if (!fechas.length) $("produccion").textContent = "Elige una fecha y marca productos en PRODUCTOS.";
+
+  const agendadas = [...new Set(datos.agenda.map(p => p.fecha))].sort().reverse();
+  $("agenda").replaceChildren(...agendadas.map(d => tarjeta("a" + d, bonita(d), pedidos(d).map(p => {
+    const borrar = el("button", { className: "btn", textContent: "Eliminar", onclick: () => {
+      if (!confirm(`¿Eliminar el pedido de ${p.cliente}?`)) return;
+      datos.agenda = datos.agenda.filter(x => x.id !== p.id); guardar(); pintar();
+    } });
+    const detalle = p.items.map(i => `${i.cantidad} × ${i.producto}`).join(", ") + (p.hora ? ` (${p.hora})` : "");
+    return el("div", { className: "linea" }, el("span", { className: "nombre" }, el("b", { textContent: p.cliente }), el("small", { textContent: detalle })), borrar);
+  }))));
+  if (!agendadas.length) $("agenda").textContent = "Aún no hay pedidos agendados.";
+}
+function abrir(id) {
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === id));
+  document.querySelectorAll("section").forEach(s => s.hidden = s.id !== id);
+  $("nuevo").hidden = id !== "agenda";
+  $("cajaManual").replaceChildren();
+  pintar();
+}
+
+// --- Agente ---
+const base64 = blob => new Promise((ok, mal) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.split(",")[1]); r.onerror = mal;
+  r.readAsDataURL(blob);
+});
+async function preparar(file) {
+  if (!file.type.startsWith("image/")) return { mime: file.type, data: await base64(file) };
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = el("canvas", { width: img.width * k, height: img.height * k });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return { mime: "image/jpeg", data: c.toDataURL("image/jpeg", 0.85).split(",")[1] };
+}
+["camara", "archivo"].forEach(id => $(id).onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try { adjunto = await preparar(file); $("adjunto").textContent = "Adjunto: " + file.name; $("propuesta").replaceChildren(); }
+  catch (err) { adjunto = null; $("adjunto").textContent = "No se pudo abrir ese archivo."; }
+});
+["url", "clave"].forEach(id => {
+  $(id).value = leerLocal("reposteria." + id, "");
+  $(id).onchange = () => escribirLocal("reposteria." + id, $(id).value.trim());
+});
+$("leer").onclick = async () => {
+  const f = $("fecha").value, productos = Object.keys(datos.dias[f] || {});
+  const decir = t => $("estado").textContent = t;
+  $("propuesta").replaceChildren();
+  if (!productos.length) return decir("No hay producción cargada para ese día.");
+  if (!adjunto && !$("texto").value.trim()) return decir("Toma una foto, carga un archivo o pega el mensaje.");
+  if (!$("url").value) return decir("Falta configurar la Conexión con Google.");
+  $("leer").disabled = true; decir("Leyendo…");
+  try {
+    // Sin cabeceras propias: así Apps Script no recibe una consulta previa CORS.
+    const r = await fetch($("url").value.trim(), { method: "POST",
+      body: JSON.stringify({ clave: $("clave").value.trim(), productos, texto: $("texto").value, archivo: adjunto }) });
+    const res = await r.json();
+    if (res.error) throw new Error(res.error);
+    proponer(res, f, productos);
+    decir(res.nota || "Revisa los datos antes de agendar.");
+  } catch (err) { decir("No se pudo leer: " + err.message); }
+  $("leer").disabled = false;
+};
+function proponer(res, f, productos, caja = $("propuesta")) {
+  const cliente = el("input", { value: res.cliente || "", placeholder: "Nombre del cliente" });
+  const hora = el("input", { value: res.hora || "", placeholder: "Hora de entrega" });
+  const filas = [];
+  const lista = el("div", { style: "display:grid;gap:8px" });
+  const agregar = (item = {}) => {
+    const prod = el("select", {}, new Option("Elegir producto", ""), ...productos.map(p => new Option(`${p} (quedan ${disponible(f, p)})`, p)));
+    prod.value = productos.includes(item.producto) ? item.producto : "";
+    const cant = el("input", { type: "number", min: 0, value: item.cantidad || 1, style: "width:84px;flex:none" });
+    filas.push({ prod, cant });
+    lista.append(el("div", { className: "linea" }, prod, cant));
+  };
+  (res.items?.length ? res.items : [{}]).forEach(agregar);
+  const otro = el("button", { className: "btn", textContent: "Agregar otro producto", onclick: () => agregar() });
+  const ok = el("button", { className: "btn lleno", textContent: "Confirmar y agendar", onclick: () => {
+    const total = {};
+    for (const { prod, cant } of filas) {
+      const n = Number(cant.value);
+      if (n === 0) continue;
+      if (!prod.value || !Number.isInteger(n) || n < 0) return alert("Revisa producto y cantidad.");
+      total[prod.value] = (total[prod.value] || 0) + n;
+    }
+    const items = Object.entries(total).map(([producto, cantidad]) => ({ producto, cantidad }));
+    if (!cliente.value.trim() || !items.length) return alert("Falta el cliente o el producto.");
+    const sin = items.find(i => i.cantidad > disponible(f, i.producto));
+    if (sin) return alert(`No alcanza ${sin.producto}: quedan ${disponible(f, sin.producto)}.`);
+    datos.agenda.push({ id: Date.now(), fecha: f, cliente: cliente.value.trim(), hora: hora.value.trim(), items });
+    guardar(); abiertas.add("a" + f);
+    if (caja === $("propuesta")) { adjunto = null; $("texto").value = $("adjunto").textContent = $("estado").textContent = ""; }
+    caja.replaceChildren(); abrir("agenda");
+  } });
+  caja.replaceChildren(el("b", { textContent: "Pedido para " + bonita(f) }), cliente, hora, lista, otro, ok);
+}
+$("manual").onclick = () => {
+  const f = $("fecha").value, productos = Object.keys(datos.dias[f] || {});
+  if (!productos.length) return alert("No hay producción cargada para ese día.");
+  proponer({}, f, productos, $("cajaManual"));
+};
+$("fecha").onchange = () => { $("cajaManual").replaceChildren(); $("propuesta").replaceChildren(); $("estado").textContent = ""; pintar(); };
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => abrir(b.dataset.tab));
+abrir("productos");
+</script>
+</body>
+</html>
