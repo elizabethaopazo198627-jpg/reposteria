@@ -34,6 +34,15 @@ details[open]>summary::after{content:"−"}
 .linea input{width:84px;flex:none;text-align:center;font-weight:700}
 small{display:block;color:var(--s)}
 .mal{color:var(--mal);font-weight:700}
+header{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:2;padding:0 0 env(safe-area-inset-bottom)}
+nav button{min-height:60px;border-bottom:0;border-top:4px solid transparent}
+nav button[aria-selected=true]{border-top-color:var(--a)}
+main{padding:calc(10px + env(safe-area-inset-top)) 10px calc(88px + env(safe-area-inset-bottom))}
+#sync{overflow-wrap:anywhere}
+details{padding:0 10px}
+#productos details .fila{margin-bottom:8px;min-height:56px;border-radius:10px}
+#productos .fila .nombre{text-align:left}
+.borrar{width:100%;margin:8px 0 12px;border-color:var(--mal);color:var(--mal)}
 </style>
 </head>
 <body>
@@ -69,9 +78,13 @@ small{display:block;color:var(--s)}
   <section id="agenda"></section>
 </main>
 <script>
-// Agrega aquí tus productos.
-const PRODUCTOS = ["B.R MANJAR DURAZNO", "B.R CHOCOLATE", "B.R RED VELVET"];
-
+// Agrega o cambia productos aquí, dentro de su grupo.
+const GRUPOS = {
+  "Brazos de reina": ["CHOCOLATE", "SELVA NEGRA", "MANJAR TRADICIONAL", "MANJAR DURAZNO", "MANJAR PIÑA",
+    "MANJAR FRAMBUEZA", "RED VELVET CON FRAMBUEZA", "RED VELVET DIPLOMATICA", "CHANTILLY PIÑA"].map(x => "B.R " + x),
+  "Tartaletas, pies, kuchen y strudel": ["TARTALETA DE FRUTAS", "PIE DE LIMÓN", "KUCHEN DE FRUTOS ROJOS", "PIE DE FRAMBUEZAS",
+    "PIE DE ARANDANOS", "KUCHEN DE MANZANA", "STRUDEL DE MANZANA"]
+};
 const $ = id => document.getElementById(id);
 function leerLocal(k, def) {
   try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; }
@@ -136,7 +149,7 @@ async function sincronizar() {
     $("sync").textContent = "Sin sincronizar (guardado aquí): " + err.message;
   }
 }
-const abiertas = new Set();
+const abiertas = new Set(["g0"]);
 let adjunto = null;
 
 function el(tag, props, ...hijos) {
@@ -167,6 +180,14 @@ function alternar(prod) {
   if (Object.keys(dia).length) datos.dias[f] = dia; else delete datos.dias[f];
   guardar(); pintar();
 }
+function borrarFecha(f) {
+  const n = pedidos(f).length;
+  const aviso = n ? ` Sus ${n} pedido(s) seguirán en AGENDA.` : "";
+  if (!confirm(`¿Borrar la producción del ${bonita(f)}?${aviso}`)) return;
+  delete datos.dias[f];
+  abiertas.delete("d" + f);
+  guardar(); pintar();
+}
 function lineaProduccion(f, prod) {
   const queda = el("small");
   const ver = () => {
@@ -181,16 +202,20 @@ function lineaProduccion(f, prod) {
 }
 function pintar() {
   const f = $("fecha").value;
-  $("productos").replaceChildren(...PRODUCTOS.map(prod => {
-    const si = !!datos.dias[f] && prod in datos.dias[f];
-    const b = el("button", { className: "fila", onclick: () => alternar(prod) },
-      el("span", { className: "caja", textContent: si ? "✓" : "" }), el("span", { className: "nombre", textContent: prod }));
-    b.setAttribute("aria-pressed", si);
-    return b;
+  $("productos").replaceChildren(...Object.entries(GRUPOS).map(([grupo, lista], g) => {
+    const marcados = lista.filter(p => datos.dias[f] && p in datos.dias[f]).length;
+    return tarjeta("g" + g, `${grupo} (${marcados}/${lista.length})`, lista.map(prod => {
+      const si = !!datos.dias[f] && prod in datos.dias[f];
+      const b = el("button", { className: "fila", onclick: () => alternar(prod) },
+        el("span", { className: "caja", textContent: si ? "✓" : "" }), el("span", { className: "nombre", textContent: prod }));
+      b.setAttribute("aria-pressed", si);
+      return b;
+    }));
   }));
   const fechas = Object.keys(datos.dias).sort().reverse();
   $("produccion").replaceChildren(...fechas.map(d =>
-    tarjeta("d" + d, bonita(d), Object.keys(datos.dias[d]).map(p => lineaProduccion(d, p)))));
+    tarjeta("d" + d, bonita(d), [...Object.keys(datos.dias[d]).map(p => lineaProduccion(d, p)),
+      el("button", { className: "btn borrar", textContent: "Borrar fecha", onclick: () => borrarFecha(d) })])));
   if (!fechas.length) $("produccion").textContent = "Elige una fecha y marca productos en PRODUCTOS.";
 
   const agendadas = [...new Set(datos.agenda.map(p => p.fecha))].sort().reverse();
